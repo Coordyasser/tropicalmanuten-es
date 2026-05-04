@@ -239,6 +239,9 @@ export default function DashboardAdmin() {
               tickets={tickets}
               loading={loading}
               onVerTicket={setSelectedTicket}
+              onDuplicarTicket={openDuplicate}
+              onAtenderTicket={setAtenderTicket}
+              onRefresh={refetch}
             />
           )}
         </div>

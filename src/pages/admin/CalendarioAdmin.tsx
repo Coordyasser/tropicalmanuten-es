@@ -4,14 +4,18 @@ import {
   eachDayOfInterval, isSameMonth, isSameDay, addMonths, subMonths,
 } from 'date-fns'
 import { ptBR } from 'date-fns/locale'
-import { ChevronLeft, ChevronRight, X, MapPin, User, Tag } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Copy, Eye, MapPin, Pencil, Tag, User, Wrench, X } from 'lucide-react'
 import type { AdminTicket } from '../../hooks/useAdminTickets'
 import type { TicketStatus } from '../../types/database'
+import EditTicketModal from './EditTicketModal'
 
 interface CalendarioAdminProps {
   tickets: AdminTicket[]
   loading: boolean
   onVerTicket: (ticket: AdminTicket) => void
+  onDuplicarTicket: (ticket: AdminTicket) => void
+  onAtenderTicket: (ticket: AdminTicket) => void
+  onRefresh: () => void
 }
 
 const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sab']
@@ -48,9 +52,15 @@ interface DayTicketsModalProps {
   tickets: AdminTicket[]
   onClose: () => void
   onVerTicket: (t: AdminTicket) => void
+  onEditTicket: (t: AdminTicket) => void
+  onDuplicarTicket: (t: AdminTicket) => void
+  onAtenderTicket: (t: AdminTicket) => void
 }
 
-function DayTicketsModal({ day, tickets, onClose, onVerTicket }: DayTicketsModalProps) {
+function DayTicketsModal({
+  day, tickets, onClose,
+  onVerTicket, onEditTicket, onDuplicarTicket, onAtenderTicket,
+}: DayTicketsModalProps) {
   return (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4"
@@ -80,10 +90,9 @@ function DayTicketsModal({ day, tickets, onClose, onVerTicket }: DayTicketsModal
         {/* List */}
         <div className="flex-1 overflow-y-auto p-4 space-y-2">
           {tickets.map(t => (
-            <button
+            <div
               key={t.id}
-              onClick={() => { onVerTicket(t); onClose() }}
-              className="w-full text-left bg-slate-50 hover:bg-slate-100 active:scale-[0.98] rounded-xl px-4 py-3 transition-all border border-slate-100"
+              className="bg-slate-50 rounded-xl border border-slate-100 px-4 py-3"
             >
               {/* Location */}
               <div className="flex items-center gap-2 mb-1.5">
@@ -101,7 +110,7 @@ function DayTicketsModal({ day, tickets, onClose, onVerTicket }: DayTicketsModal
               )}
 
               {/* Meta row */}
-              <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-2 flex-wrap mb-2.5">
                 <StatusBadge status={t.status} />
                 {t.technician?.name && (
                   <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
@@ -119,7 +128,35 @@ function DayTicketsModal({ day, tickets, onClose, onVerTicket }: DayTicketsModal
                   </span>
                 )}
               </div>
-            </button>
+
+              {/* ── Action buttons ── */}
+              <div className="flex items-center gap-0.5 pt-2 border-t border-slate-100">
+                <button
+                  onClick={() => { onVerTicket(t); onClose() }}
+                  title="Visualizar"
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-blue-600 hover:bg-blue-50 transition-colors">
+                  <Eye className="w-3.5 h-3.5" /> Visualizar
+                </button>
+                <button
+                  onClick={() => { onEditTicket(t); onClose() }}
+                  title="Editar"
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-slate-500 hover:bg-slate-100 transition-colors">
+                  <Pencil className="w-3.5 h-3.5" /> Editar
+                </button>
+                <button
+                  onClick={() => { onDuplicarTicket(t); onClose() }}
+                  title="Copiar chamado"
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-violet-600 hover:bg-violet-50 transition-colors">
+                  <Copy className="w-3.5 h-3.5" /> Copiar
+                </button>
+                <button
+                  onClick={() => { onAtenderTicket(t); onClose() }}
+                  title="Responder pelo técnico"
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-emerald-600 hover:bg-emerald-50 transition-colors">
+                  <Wrench className="w-3.5 h-3.5" /> Responder
+                </button>
+              </div>
+            </div>
           ))}
         </div>
 
@@ -160,9 +197,13 @@ const STATUS_FILTERS: { value: TicketStatus; label: string; dot: string; active:
 ]
 
 // ── CalendarioAdmin ───────────────────────────────────────────────────────────
-export default function CalendarioAdmin({ tickets, loading, onVerTicket }: CalendarioAdminProps) {
+export default function CalendarioAdmin({
+  tickets, loading,
+  onVerTicket, onDuplicarTicket, onAtenderTicket, onRefresh,
+}: CalendarioAdminProps) {
   const [currentMonth, setCurrentMonth] = useState(new Date())
   const [dayModal, setDayModal]         = useState<{ day: Date; tickets: AdminTicket[] } | null>(null)
+  const [editTicket,  setEditTicket]    = useState<AdminTicket | null>(null)
   const [activeStatuses, setActiveStatuses] = useState<Set<TicketStatus>>(
     new Set(['aberto', 'pendente'])
   )
@@ -376,8 +417,18 @@ export default function CalendarioAdmin({ tickets, loading, onVerTicket }: Calen
           tickets={dayModal.tickets}
           onClose={() => setDayModal(null)}
           onVerTicket={onVerTicket}
+          onEditTicket={t => setEditTicket(t)}
+          onDuplicarTicket={onDuplicarTicket}
+          onAtenderTicket={onAtenderTicket}
         />
       )}
+
+      {/* ── Edit modal (local) ── */}
+      <EditTicketModal
+        ticket={editTicket}
+        onClose={() => setEditTicket(null)}
+        onSuccess={() => { setEditTicket(null); onRefresh() }}
+      />
     </>
   )
 }

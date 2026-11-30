@@ -7,6 +7,7 @@ import { useTecnicos } from '../../hooks/useTecnicos'
 import type { AdminTicket } from '../../hooks/useAdminTickets'
 import type { Database, TicketType } from '../../types/database'
 import { CATEGORIAS } from '../../lib/categorizeTicket'
+import { regenerateOsForTicket } from '../../lib/generateOsPdf'
 
 interface EditTicketModalProps {
   ticket: AdminTicket | null
@@ -84,8 +85,21 @@ export default function EditTicketModal({ ticket, onClose, onSuccess }: EditTick
       ticket_type:    form.ticketType,
     }
     const { error: updateErr } = await supabase.from('tickets').update(payload).eq('id', ticket.id)
-    if (updateErr) { setError(updateErr.message); setSubmitting(false) }
-    else { setSubmitting(false); onSuccess(); onClose() }
+    if (updateErr) { setError(updateErr.message); setSubmitting(false); return }
+
+    // Regera o PDF da O.S. para refletir as alterações (data, horário, descrição etc.)
+    if (ticket.os_number != null) {
+      try {
+        await regenerateOsForTicket(ticket.id)
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : 'Erro desconhecido'
+        setError(`Alterações salvas, mas o PDF da O.S. não foi atualizado: ${reason}`)
+        setSubmitting(false)
+        onSuccess()
+        return
+      }
+    }
+    setSubmitting(false); onSuccess(); onClose()
   }
 
   if (!ticket || !form) return null

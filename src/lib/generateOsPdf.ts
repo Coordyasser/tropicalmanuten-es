@@ -14,6 +14,8 @@ export interface OsData {
   scheduledTime: string | null // HH:MM
   description: string
   initialProvision: string | null
+  /** Data em que a reclamação foi apresentada (ISO). Se ausente, usa hoje. */
+  presentedDate?: string | null
 }
 
 // ── Utils ──────────────────────────────────────────────────────────────────────
@@ -169,8 +171,9 @@ export async function buildOsPdf(data: OsData): Promise<Blob> {
   C2X.forEach((cx, i) => { cell(cx, y, C2W[i], LBL_H); cellText(ROW2_LABELS[i], cx, y, C2W[i], LBL_H, { size: 6.5 }) })
   y += LBL_H
 
-  const today = new Date()
-  const todayDMY = `${String(today.getDate()).padStart(2, '0')}/${String(today.getMonth() + 1).padStart(2, '0')}/${today.getFullYear()}`
+  const presented = data.presentedDate ? new Date(data.presentedDate) : new Date()
+  const base = Number.isNaN(presented.getTime()) ? new Date() : presented
+  const todayDMY = `${String(base.getDate()).padStart(2, '0')}/${String(base.getMonth() + 1).padStart(2, '0')}/${base.getFullYear()}`
   const scheduledStr = data.scheduledTime
     ? `${isoToDMY(data.scheduledDate)} às ${data.scheduledTime}.`
     : isoToDMY(data.scheduledDate)
@@ -277,10 +280,52 @@ export async function generateAndUploadOs(data: OsData): Promise<string> {
   // upsert:true evita conflito se a geração for tentada mais de uma vez
   const { data: uploaded, error } = await supabase.storage
     .from('os_pdfs')
-    .upload(path, blob, { contentType: 'application/pdf', upsert: true })
+    .upload(path, blob, { contentType: 'application/pdf', upsert: true, cacheControl: '0' })
 
   if (error) throw new Error(`Falha no upload do PDF: ${error.message}`)
 
   const { data: urlData } = supabase.storage.from('os_pdfs').getPublicUrl(uploaded.path)
-  return urlData.publicUrl
+  // O path é sempre o mesmo para a O.S.; o parâmetro ?v= impede que navegador/CDN
+  // sirvam a versão antiga em cache depois de uma edição.
+  return `${urlData.publicUrl}?v=${Date.now()}`
+}
+
+/**
+ * Busca o chamado atualizado no banco, gera o PDF da O.S. novamente e salva a nova URL.
+ * Retorna null se o chamado não tiver número de O.S.
+ */
+export async function regenerateOsForTicket(ticketId: string): Promise<string | null> {
+  const { data: row, error } = await supabase
+    .from('tickets')
+    .select('*')
+    .eq('id', ticketId)
+    .single()
+  if (error || !row) throw new Error(`Falha ao carregar chamado: ${error?.message ?? 'não encontrado'}`)
+  if (row.os_number == null) return null
+
+  const extra: Record<string, unknown> = row
+  const createdAt = typeof extra.created_at === 'string' ? extra.created_at : null
+
+  const { data: project } = await supabase
+    .from('projects').select('name').eq('id', row.project_id).maybeSingle()
+
+  const url = await generateAndUploadOs({
+    ticketId:         row.id,
+    projectName:      project?.name ?? '',
+    unidade:          row.unidade ?? '',
+    bloco:            row.bloco ?? null,
+    clientName:       row.client_name ?? null,
+    clientPhone:      row.client_phone ?? null,
+    osNumber:         row.os_number,
+    complaintChannel: row.complaint_channel ?? null,
+    scheduledDate:    row.scheduled_date,
+    scheduledTime:    row.scheduled_time ? row.scheduled_time.slice(0, 5) : null,
+    description:      row.description,
+    initialProvision: row.initial_provision ?? null,
+    presentedDate:    createdAt,
+  })
+
+  const { error: updErr } = await supabase.from('tickets').update({ os_pdf_url: url }).eq('id', ticketId)
+  if (updErr) throw new Error(`PDF gerado, mas falhou ao salvar a URL: ${updErr.message}`)
+  return url
 }

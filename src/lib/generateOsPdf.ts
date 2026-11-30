@@ -25,6 +25,27 @@ function isoToDMY(iso: string): string {
   return `${d}/${m}/${y}`
 }
 
+/** Timestamp ISO → DD/MM/AAAA no fuso local */
+function isoToLocalDMY(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return isoToDMY(iso.slice(0, 10))
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`
+}
+
+/**
+ * Data em que o PDF da O.S. foi enviado pela primeira vez ao Storage (= criação da O.S.).
+ * O upsert mantém o created_at original do arquivo. Retorna null se ainda não houver PDF.
+ */
+async function firstOsUploadDate(ticketId: string): Promise<string | null> {
+  const { data, error } = await supabase.storage.from('os_pdfs').list(ticketId)
+  if (error || !data) return null
+  const dates = data
+    .map(f => f.created_at)
+    .filter((d): d is string => typeof d === 'string' && d.length > 0)
+    .sort()
+  return dates[0] ?? null
+}
+
 function padOs(n: number): string {
   return String(n).padStart(2, '0')
 }
@@ -171,9 +192,7 @@ export async function buildOsPdf(data: OsData): Promise<Blob> {
   C2X.forEach((cx, i) => { cell(cx, y, C2W[i], LBL_H); cellText(ROW2_LABELS[i], cx, y, C2W[i], LBL_H, { size: 6.5 }) })
   y += LBL_H
 
-  const presented = data.presentedDate ? new Date(data.presentedDate) : new Date()
-  const base = Number.isNaN(presented.getTime()) ? new Date() : presented
-  const todayDMY = `${String(base.getDate()).padStart(2, '0')}/${String(base.getMonth() + 1).padStart(2, '0')}/${base.getFullYear()}`
+  const todayDMY = data.presentedDate ? isoToLocalDMY(data.presentedDate) : isoToLocalDMY(new Date().toISOString())
   const scheduledStr = data.scheduledTime
     ? `${isoToDMY(data.scheduledDate)} às ${data.scheduledTime}.`
     : isoToDMY(data.scheduledDate)
@@ -303,9 +322,6 @@ export async function regenerateOsForTicket(ticketId: string): Promise<string | 
   if (error || !row) throw new Error(`Falha ao carregar chamado: ${error?.message ?? 'não encontrado'}`)
   if (row.os_number == null) return null
 
-  const extra: Record<string, unknown> = row
-  const createdAt = typeof extra.created_at === 'string' ? extra.created_at : null
-
   const { data: project } = await supabase
     .from('projects').select('name').eq('id', row.project_id).maybeSingle()
 
@@ -322,7 +338,7 @@ export async function regenerateOsForTicket(ticketId: string): Promise<string | 
     scheduledTime:    row.scheduled_time ? row.scheduled_time.slice(0, 5) : null,
     description:      row.description,
     initialProvision: row.initial_provision ?? null,
-    presentedDate:    createdAt,
+    presentedDate:    await firstOsUploadDate(row.id),
   })
 
   const { error: updErr } = await supabase.from('tickets').update({ os_pdf_url: url }).eq('id', ticketId)

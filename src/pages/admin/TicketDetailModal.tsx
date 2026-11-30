@@ -3,7 +3,7 @@ import { X, CalendarDays, ExternalLink, Loader2, MapPin, User, FileText, Camera,
 import type { AdminTicket } from '../../hooks/useAdminTickets'
 import { transcribeAudio } from '../../lib/transcribeAudio'
 import { generateTicketReport } from '../../lib/generateReportPdf'
-import { generateAndUploadOs } from '../../lib/generateOsPdf'
+import { regenerateOsForTicket } from '../../lib/generateOsPdf'
 import { supabase } from '../../lib/supabase'
 
 interface TicketDetailModalProps {
@@ -133,21 +133,7 @@ export default function TicketDetailModal({ ticket, onClose }: TicketDetailModal
     setRegeningOs(true)
     setRegenOsError(null)
     try {
-      const url = await generateAndUploadOs({
-        ticketId:         ticket.id,
-        projectName:      ticket.project?.name      ?? '',
-        unidade:          ticket.unidade             ?? '',
-        bloco:            ticket.bloco               ?? null,
-        clientName:       ticket.client_name         ?? null,
-        clientPhone:      ticket.client_phone        ?? null,
-        osNumber:         ticket.os_number,
-        complaintChannel: ticket.complaint_channel   ?? null,
-        scheduledDate:    ticket.scheduled_date,
-        scheduledTime:    ticket.scheduled_time      ?? null,
-        description:      ticket.description,
-        initialProvision: ticket.initial_provision   ?? null,
-      })
-      await supabase.from('tickets').update({ os_pdf_url: url }).eq('id', ticket.id)
+      const url = await regenerateOsForTicket(ticket.id)
       setLocalOsPdfUrl(url)
     } catch (e) {
       setRegenOsError(e instanceof Error ? e.message : 'Erro ao gerar PDF da O.S.')
